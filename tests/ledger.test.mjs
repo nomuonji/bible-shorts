@@ -84,3 +84,32 @@ test("holding an episode prevents transition without clearing its hold through r
   const set=clone();set[0].holdReason="source review required";
   assert.throws(()=>advanceEpisode(catalog,set,"EP001","scripted",{}, "agent",""),/on hold/);
 });
+
+test("forward transitions retain the reviewed material, approval and queue identity",()=>{
+  const set=clone();
+  evidence(set[0]);
+  set[0].state="qa_passed";
+  const approval=structuredClone(set[0].approval);
+  const delivery=structuredClone(set[0].delivery);
+  set[0].approval=null;
+  set[0].delivery=null;
+  assert.throws(()=>advanceEpisode(catalog,set,"EP001","approved",{approval,lesson:{scriptPath:"scripts/different.md"}},"editor"),/Cannot change reviewed/);
+  assert.throws(()=>advanceEpisode(catalog,set,"EP001","approved",{approval,production:{artifactSha256:"b".repeat(64)}},"editor"),/Cannot change reviewed/);
+  const approved=advanceEpisode(catalog,set,"EP001","approved",{approval},"editor").episodes;
+  const {videoId,videoUrl,publishedAt,verifiedAt,readbackVerified,...queue}=delivery;
+  const publication={videoId,videoUrl,publishedAt,verifiedAt,readbackVerified};
+  assert.throws(()=>advanceEpisode(catalog,approved,"EP001","queued",{delivery:queue,production:{artifactSha256:"b".repeat(64)}},"agent"),/Cannot change reviewed/);
+  assert.throws(()=>advanceEpisode(catalog,approved,"EP001","queued",{delivery:queue,lesson:{scriptPath:"scripts/different.md"}},"agent"),/Cannot change reviewed/);
+  assert.throws(()=>advanceEpisode(catalog,approved,"EP001","queued",{delivery:queue,approval:{by:"other"}},"agent"),/Cannot change recorded approval/);
+  const queued=advanceEpisode(catalog,approved,"EP001","queued",{delivery:queue},"agent").episodes;
+  for (const [key,value] of Object.entries({provider:"other",channelId:"other",publishAt:"2026-12-03T10:00:00Z",idempotencyKey:"other",queueReceipt:"other"})) {
+    assert.throws(()=>advanceEpisode(catalog,queued,"EP001","published",{delivery:{...publication,[key]:value}},"agent"),/Cannot change queued delivery identity/);
+  }
+  assert.throws(()=>advanceEpisode(catalog,queued,"EP001","published",{delivery:publication,production:{artifactSha256:"b".repeat(64)}},"agent"),/Cannot change reviewed/);
+  const {updated}=advanceEpisode(catalog,queued,"EP001","published",{delivery:{...queue,...publication}},"agent");
+  assert.deepEqual(updated.lesson,set[0].lesson);
+  assert.deepEqual(updated.production,set[0].production);
+  assert.deepEqual(updated.approval,approval);
+  assert.deepEqual(updated.delivery,delivery);
+  assert.equal(updated.state,"published");
+});
