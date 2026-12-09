@@ -145,6 +145,15 @@ export function advanceEpisode(catalog, episodes, episodeID, nextState, patch, a
   const from=STAGES.indexOf(old.state), to=STAGES.indexOf(nextState);
   if(from<0 || to!==from+1)throw Error("Only a single forward transition is permitted: " + old.state + " -> " + nextState);
   if(patch === null || Array.isArray(patch) || typeof patch !== "object")throw Error("Patch must be a JSON object.");
+  // A later receipt must refer to the same material and approval already reviewed.
+  // Replacing reviewed evidence requires a separate reviewed correction, not a forward transition.
+  if (from >= STAGES.indexOf("qa_passed") && ("lesson" in patch || "production" in patch))
+    throw Error("Cannot change reviewed lesson or production in a forward transition.");
+  if (from >= STAGES.indexOf("approved") && "approval" in patch)
+    throw Error("Cannot change recorded approval in a forward transition.");
+  if (from >= STAGES.indexOf("queued") && patch.delivery && ["provider","channelId","publishAt","idempotencyKey","queueReceipt"].some((key) =>
+    Object.hasOwn(patch.delivery,key) && patch.delivery[key] !== old.delivery?.[key]))
+    throw Error("Cannot change queued delivery identity in a forward transition.");
   const allowed = new Set(["lesson","production","approval","delivery","metrics"]);
   for (const key of Object.keys(patch)) if(!allowed.has(key))throw Error("Patch cannot change " + key);
   const updated=structuredClone(old);
